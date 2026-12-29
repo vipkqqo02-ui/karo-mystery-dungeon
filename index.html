@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>卡羅的奇貨迷宮</title>
+<style>
+body{margin:0;background:#1a1a2e;color:#eee;font-family:monospace}
+#game-container{display:flex;flex-direction:column;min-height:100vh}
+#canvas-wrap{flex:1;display:flex;justify-content:center;align-items:center;background:#000}
+canvas{max-width:100%;height:auto;image-rendering:pixelated}
+#sidebar{width:100%;max-height:40vh;background:#16213e;padding:8px;overflow-y:auto;box-sizing:border-box}
+.panel{margin-bottom:8px;padding:6px;background:#0f3460;border-radius:4px;font-size:13px}
+button{background:#e94560;color:#fff;border:none;padding:8px 12px;margin:2px;border-radius:4px}
+#log{height:80px;overflow-y:auto;background:#000;padding:4px;font-size:11px}
+@media(min-width:800px){#game-container{flex-direction:row;height:100vh}#sidebar{width:300px;max-height:none}}
+</style>
+</head>
+<body>
+<div id="game-container">
+<div id="canvas-wrap"><canvas id="game" width="640" height="480"></canvas></div>
+<div id="sidebar">
+<div class="panel"><h2>卡羅的奇貨迷宮</h2>
+<div>樓層: <span id="floor">1</span> 等級: <span id="level">1</span></div>
+<div>HP: <span id="hp">30/30</span> 飽腹: <span id="hunger">100/100</span></div>
+<div>金幣: <span id="gold">0</span> 攻: <span id="atk">5</span> 防: <span id="def">2</span></div>
+</div>
+<div class="panel"><h3>背包</h3><div id="inventory">（空）</div></div>
+<div class="panel"><h3>夥伴</h3><div id="allies">（無）</div></div>
+<div class="panel"><button onclick="useItem()">使用</button><button onclick="equipItem()">裝備</button><button onclick="descend()">下樓</button><button onclick="returnTown()">回村</button></div>
+<div class="panel"><h3>日誌</h3><div id="log"></div></div>
+</div></div>
+<script>
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d'),TILE=32,MAP_W=20,MAP_H=15;
+let game={floor:1,player:{x:2,y:2,level:1,exp:0,expNext:10,hp:30,maxHp:30,atk:5,def:2,hunger:100,maxHunger:100,gold:0,inventory:[],equipment:{weapon:null,armor:null},allies:[]},map:[],entities:[],items:[],stairs:{x:0,y:0},selectedItem:null,turn:0};
+const BOSSES=[{id:'merchant_king',name:'貪婪商王',hp:80,atk:14,def:6,exp:40,gold:100,color:'#f1c40f',skill:'黃金風暴',isBoss:true},{id:'abyss_guardian',name:'迷宮守護者',hp:120,atk:16,def:8,exp:60,gold:150,color:'#8e44ad',skill:'迷宮扭曲',isBoss:true}];
+const MONSTERS=[{id:'slime',name:'史萊姆',hp:8,atk:3,def:1,exp:3,gold:2,recruit:0.15,color:'#4ecca3',skill:'分裂'},{id:'goblin',name:'哥布林',hp:15,atk:5,def:2,exp:6,gold:5,recruit:0.08,color:'#e94560',skill:'偷襲'},{id:'bat',name:'蝙蝠',hp:6,atk:4,def:0,exp:2,gold:1,recruit:0.2,color:'#533483',skill:'吸血'},{id:'skeleton',name:'骷髒',hp:20,atk:6,def:3,exp:8,gold:8,recruit:0.05,color:'#aaa',skill:'骨盾'},{id:'dragon',name:'幼龍',hp:35,atk:10,def:4,exp:15,gold:20,recruit:0.03,color:'#ff6b6b',skill:'火焰'}];
+const ITEM_TYPES=[{id:'bread',name:'麵包',type:'food',value:30,hunger:25},{id:'herb',name:'藥草',type:'food',value:50,hunger:15,heal:10},{id:'woodsword',name:'木劍',type:'weapon',value:40,atk:3},{id:'shield',name:'木盾',type:'armor',value:60,def:2}];
+function log(m){const e=document.getElementById('log');e.innerHTML+=m+'<br>';e.scrollTop=e.scrollHeight}
+function generateDungeon(){game.map=Array(MAP_H).fill().map(()=>Array(MAP_W).fill(1));game.entities=[];game.items=[];const rooms=[];for(let i=0;i<6;i++){const w=3+Math.floor(Math.random()*4),h=3+Math.floor(Math.random()*3),x=1+Math.floor(Math.random()*(MAP_W-w-2)),y=1+Math.floor(Math.random()*(MAP_H-h-2));rooms.push({x,y,w,h});for(let yy=y;yy<y+h;yy++)for(let xx=x;xx<x+w;xx++)game.map[yy][xx]=0}for(let i=0;i<rooms.length-1;i++){const a=rooms[i],b=rooms[i+1];let x=Math.floor(a.x+a.w/2),y=Math.floor(a.y+a.h/2);const tx=Math.floor(b.x+b.w/2),ty=Math.floor(b.y+b.h/2);while(x!==tx){game.map[y][x]=0;x+=x<tx?1:-1}while(y!==ty){game.map[y][x]=0;y+=y<ty?1:-1}}game.player.x=rooms[0].x+1;game.player.y=rooms[0].y+1;game.stairs={x:rooms[rooms.length-1].x+Math.floor(rooms[rooms.length-1].w/2),y:rooms[rooms.length-1].y+Math.floor(rooms[rooms.length-1].h/2)};if(game.floor%5===0){const b=BOSSES[Math.min(BOSSES.length-1,Math.floor(game.floor/5)-1)];game.entities.push({...b,x:game.stairs.x,y:game.stairs.y,hp:b.hp,maxHp:b.hp,isAlly:false,bossTurns:0});log('⚠️ Boss出現：'+b.name)}const num=4+game.floor;for(let i=0;i<num;i++){for(let t=0;t<50;t++){const mx=1+Math.floor(Math.random()*(MAP_W-2)),my=1+Math.floor(Math.random()*(MAP_H-2));if(game.map[my][mx]===0&&!isOccupied(mx,my)){const ty=MONSTERS[Math.floor(Math.random()*Math.min(MONSTERS.length,3+game.floor))];game.entities.push({...ty,x:mx,y:my,hp:ty.hp,maxHp:ty.hp,isAlly:false});break}}}log('進入第 '+game.floor+' 層');updateUI();draw()}
+function isOccupied(x,y,ex=null){if(game.player.x===x&&game.player.y===y)return true;return game.entities.some(e=>e!==ex&&e.x===x&&e.y===y)}
+function movePlayer(dx,dy){const nx=game.player.x+dx,ny=game.player.y+dy;if(nx<0||ny<0||nx>=MAP_W||ny>=MAP_H||game.map[ny][nx]===1)return;const t=game.entities.find(e=>e.x===nx&&e.y===ny);if(t){if(!t.isAlly)attack(game.player,t)}else{game.player.x=nx;game.player.y=ny;const it=game.items.find(i=>i.x===nx&&i.y===ny);if(it){game.player.inventory.push(it);game.items=game.items.filter(i=>i!==it);log('撿到 '+it.name)}}endTurn()}
+function attack(a,t){let d=Math.max(1,a.atk-(t.def||0)+Math.floor(Math.random()*3)-1);t.hp-=d;log((a.name||'卡羅')+' 對 '+t.name+' 造成 '+d+' 傷害');if(t.hp<=0){if(!t.isAlly){game.player.exp+=t.exp;game.player.gold+=t.gold;log('擊敗 '+t.name);if(Math.random()<t.recruit&&game.player.allies.length<3){t.isAlly=true;t.hp=Math.floor(t.maxHp*0.6);game.player.allies.push(t);log(t.name+' 加入！')}else game.entities=game.entities.filter(e=>e!==t);checkLevelUp()}else{game.entities=game.entities.filter(e=>e!==t);game.player.allies=game.player.allies.filter(al=>al!==t);log('夥伴倒下')}}}
+function endTurn(){game.player.hunger--;if(game.player.hunger<=0){game.player.hp-=2;log('餓饿了！')}game.entities.forEach(e=>{if(e.isAlly){const en=game.entities.find(en=>!en.isAlly&&Math.abs(en.x-e.x)<=1&&Math.abs(en.y-e.y)<=1);if(en)attack(e,en);else{const dx=Math.sign(game.player.x-e.x),dy=Math.sign(game.player.y-e.y);if(!isOccupied(e.x+dx,e.y+dy,e)&&game.map[e.y+dy]?.[e.x+dx]===0){e.x+=dx;e.y+=dy}}}else{const dist=Math.abs(e.x-game.player.x)+Math.abs(e.y-game.player.y);if(dist<=1)attack(e,game.player);else if(dist<8){const dx=Math.sign(game.player.x-e.x),dy=Math.sign(game.player.y-e.y);if(!isOccupied(e.x+dx,e.y+dy,e)&&game.map[e.y+dy]?.[e.x+dx]===0){e.x+=dx;e.y+=dy}}}});if(game.player.hp<=0)gameOver();updateUI();draw()}
+function checkLevelUp(){while(game.player.exp>=game.player.expNext){game.player.exp-=game.player.expNext;game.player.level++;game.player.expNext=Math.floor(game.player.expNext*1.5);game.player.maxHp+=5;game.player.hp=game.player.maxHp;game.player.atk++;log('升級！')}}
+function gameOver(){log('卡羅倒下了...');game.player.gold=Math.floor(game.player.gold/2);game.player.inventory=[];game.player.allies=[];game.player.hp=game.player.maxHp;game.player.hunger=60;game.floor=1;setTimeout(()=>{generateDungeon();draw()},1500)}
+function useItem(){if(game.selectedItem==null)return;const it=game.player.inventory[game.selectedItem];if(it.type==='food'){game.player.hunger=Math.min(game.player.maxHunger,game.player.hunger+it.hunger);if(it.heal)game.player.hp=Math.min(game.player.maxHp,game.player.hp+it.heal);log('使用 '+it.name);game.player.inventory.splice(game.selectedItem,1)}game.selectedItem=null;updateUI();endTurn()}
+function equipItem(){if(game.selectedItem==null)return;const it=game.player.inventory[game.selectedItem];if(it.type==='weapon'){game.player.atk=5+it.atk;log('裝備 '+it.name)}else if(it.type==='armor'){game.player.def=2+it.def;log('裝備 '+it.name)}game.player.inventory.splice(game.selectedItem,1);game.selectedItem=null;updateUI()}
+function descend(){if(game.player.x===game.stairs.x&&game.player.y===game.stairs.y){game.floor++;generateDungeon()}else log('這裡沒有樓梯')}
+function returnTown(){if(confirm('確定回村？')){game.player.gold+=50;log('回到村莊');game.floor=1;generateDungeon()}}
+function updateUI(){document.getElementById('floor').textContent=game.floor;document.getElementById('level').textContent=game.player.level;document.getElementById('hp').textContent=game.player.hp+'/'+game.player.maxHp;document.getElementById('hunger').textContent=game.player.hunger+'/'+game.player.maxHunger;document.getElementById('gold').textContent=game.player.gold;document.getElementById('atk').textContent=game.player.atk;document.getElementById('def').textContent=game.player.def;document.getElementById('inventory').innerHTML=game.player.inventory.map((it,i)=>'<div onclick="selectItem('+i+')" style="cursor:pointer;padding:2px">'+it.name+'</div>').join('')||'（空）';document.getElementById('allies').innerHTML=game.player.allies.map(a=>'<div>'+a.name+' HP:'+a.hp+'</div>').join('')||'（無）'}
+function selectItem(i){game.selectedItem=i;updateUI()}
+function draw(){ctx.fillStyle='#111';ctx.fillRect(0,0,canvas.width,canvas.height);for(let y=0;y<MAP_H;y++)for(let x=0;x<MAP_W;x++){const px=x*TILE,py=y*TILE;ctx.fillStyle=game.map[y][x]===1?'#333':'#3a3a5a';ctx.fillRect(px,py,TILE,TILE)}ctx.fillStyle='#e94560';ctx.fillRect(game.stairs.x*TILE+4,game.stairs.y*TILE+4,TILE-8,TILE-8);game.entities.forEach(e=>{ctx.fillStyle=e.isAlly?'#4ecca3':e.color;ctx.fillRect(e.x*TILE+4,e.y*TILE+4,TILE-8,TILE-8)});ctx.fillStyle='#4ecca3';ctx.beginPath();ctx.arc(game.player.x*TILE+16,game.player.y*TILE+16,12,0,Math.PI*2);ctx.fill();ctx.fillStyle='#fff';ctx.font='bold 14px monospace';ctx.fillText('卡',game.player.x*TILE+8,game.player.y*TILE+22)}
+document.addEventListener('keydown',e=>{if(e.key==='ArrowUp')movePlayer(0,-1);else if(e.key==='ArrowDown')movePlayer(0,1);else if(e.key==='ArrowLeft')movePlayer(-1,0);else if(e.key==='ArrowRight')movePlayer(1,0);else if(e.key===' ')endTurn()});
+canvas.addEventListener('click',e=>{const r=canvas.getBoundingClientRect();const x=Math.floor((e.clientX-r.left)/TILE);const y=Math.floor((e.clientY-r.top)/TILE);const t=game.entities.find(en=>en.x===x&&en.y===y&&!en.isAlly);if(t&&Math.abs(t.x-game.player.x)<=1&&Math.abs(t.y-game.player.y)<=1){attack(game.player,t);endTurn()}});
+generateDungeon();draw();log('歡迎來到卡羅的奇貨迷宮！');
+</script>
+</body>
+</html>
